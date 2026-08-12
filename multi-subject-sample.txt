@@ -1,0 +1,25 @@
+Subject: Computer Science
+Introduction to programming concepts and problem solving.
+
+Unit 1: Fundamentals
+- Variables
+- Functions
+- Conditionals
+
+Unit 2: Data Structures
+- Arrays
+- Linked Lists
+- Hash Tables
+
+Subject: Physics
+Introduction to classical mechanics and motion.
+
+Unit 1: Kinematics
+- Velocity
+- Acceleration
+- Projectile Motion
+
+Unit 2: Dynamics
+- Newtons Laws
+- Friction
+- Momentum
