@@ -1,0 +1,177 @@
+import { el } from "../utils.js";
+import { Icon } from "../icons.js";
+import { getTopicImage, getTopicExplainability } from "../api.js";
+
+// theory reader - shows the lesson text plus a real image up top now
+// (used to have that fake "emulation" placeholder thing, removed it)
+export function renderTheory(mount, blocks, topicId) {
+  mount.innerHTML = "";
+
+  if (!blocks || blocks.length === 0) {
+    mount.appendChild(el("p", { class: "theory-empty" }, "Theory for this topic is still being generated."));
+    return;
+  }
+
+  const list = el("div", { class: "theory-list" });
+  mount.appendChild(list);
+
+  // ---- small corner icon -> click opens a panel showing how this lesson
+  // actually got made (which provider, whether RAG kicked in, which source
+  // chunks it pulled from). purely informational, doesn't touch the lesson
+  // itself, just tucked in the corner so it never gets in the way
+  if (topicId) {
+    renderExplainabilityCorner(mount, topicId);
+  }
+
+  // ---- Image area: one real web image at the top of the topic page ----
+  if (topicId) {
+    const imageArea = el("div", { class: "theory-image-area theory-image-area--loading" }, [
+      el("span", { class: "theory-image-area__spinner", html: Icon.refreshCw("nsya-spin", 18) }),
+      el("span", { class: "theory-image-area__caption" }, "Finding a relevant image…"),
+    ]);
+    mount.insertBefore(imageArea, list);
+
+    getTopicImage(topicId).then((img) => {
+      imageArea.innerHTML = "";
+      if (!img?.available) {
+        imageArea.classList.remove("theory-image-area--loading");
+        imageArea.classList.add("theory-image-area--empty");
+        imageArea.appendChild(el("span", { class: "theory-image-area__caption" }, "No image found for this topic."));
+        return;
+      }
+      imageArea.classList.remove("theory-image-area--loading");
+      const link = el(
+        "a",
+        { href: img.source_url || img.url, target: "_blank", rel: "noopener noreferrer", class: "theory-image-area__link" },
+        [el("img", { src: img.thumbnail_url || img.url, alt: img.title || "", class: "theory-image-area__img" })],
+      );
+      imageArea.appendChild(link);
+      if (img.creator || img.license) {
+        imageArea.appendChild(
+          el(
+            "span",
+            { class: "theory-image-area__attribution" },
+            [img.creator ? `Image: ${img.creator}` : "Image", img.license ? ` · ${img.license}` : ""].join(""),
+          ),
+        );
+      }
+    });
+  }
+
+  function draw() {
+    list.innerHTML = "";
+    blocks.forEach((b, i) => {
+      const article = el("article", { class: "theory-block nsya-rise", style: `animation-delay:${i * 60}ms` });
+      article.appendChild(el("p", { class: "theory-block__eyebrow" }, `Subtopic ${i + 1}`));
+      article.appendChild(el("h2", { class: "theory-block__title" }, b.title));
+
+      const bodyWrap = el("div", { class: "theory-block__body" });
+      b.body.split(/\n{2,}/).forEach((para) => bodyWrap.appendChild(el("p", {}, para)));
+      article.appendChild(bodyWrap);
+
+      if (b.source) {
+        article.appendChild(
+          el("p", { class: "theory-block__source" }, [
+            el("span", { html: Icon.bookOpen("", 14) }),
+            `Source: ${b.source}`,
+          ]),
+        );
+      }
+
+      list.appendChild(article);
+    });
+  }
+
+  draw();
+}
+
+function renderExplainabilityCorner(mount, topicId) {
+  const btn = el(
+    "button",
+    { type: "button", class: "xai-corner-btn", "aria-label": "How was this lesson made?" },
+    [el("span", { html: Icon.helpCircle("", 16) })],
+  );
+  mount.appendChild(btn);
+
+  let panel = null;
+  let data = null;
+
+  function closePanel() {
+    if (panel) {
+      panel.remove();
+      panel = null;
+    }
+    document.removeEventListener("click", onOutsideClick);
+  }
+
+  function onOutsideClick(e) {
+    if (panel && !panel.contains(e.target) && e.target !== btn) closePanel();
+  }
+
+  async function openPanel() {
+    if (panel) {
+      closePanel();
+      return;
+    }
+    panel = el("div", { class: "xai-panel" }, [
+      el("p", { class: "xai-panel__loading" }, "Checking…"),
+    ]);
+    mount.appendChild(panel);
+    setTimeout(() => document.addEventListener("click", onOutsideClick), 0);
+
+    if (!data) {
+      data = await getTopicExplainability(topicId).catch(() => ({ available: false }));
+    }
+    if (!panel) return; // closed while we were waiting
+
+    panel.innerHTML = "";
+    if (!data?.available) {
+      panel.appendChild(el("p", { class: "xai-panel__row" }, "No details available for this lesson yet."));
+      return;
+    }
+
+    const providerLabel = {
+      ollama: "Ollama (local)",
+      mistral: "Mistral",
+      groq: "Groq",
+      gemini: "Gemini",
+      template: "Built-in template (no LLM configured)",
+    }[data.generated_by] || data.generated_by;
+
+    panel.appendChild(el("p", { class: "xai-panel__title" }, "How this lesson was made"));
+    panel.appendChild(
+      el("div", { class: "xai-panel__row" }, [el("strong", {}, "Generated by: "), providerLabel]),
+    );
+    panel.appendChild(
+      el("div", { class: "xai-panel__row" }, [
+        el("strong", {}, "Grounded in source material: "),
+        data.retrieval_used ? "yes" : "no (used a plain excerpt of the syllabus text)",
+      ]),
+    );
+
+    if (data.retrieved_chunks?.length) {
+      panel.appendChild(el("p", { class: "xai-panel__subhead" }, "Source passages used:"));
+      const srcList = el("ul", { class: "xai-panel__sources" });
+      data.retrieved_chunks.forEach((c) => {
+        srcList.appendChild(
+          el("li", { class: "xai-panel__source-item" }, [
+            el("span", { class: "xai-panel__source-tag" }, c.source),
+            el("span", { class: "xai-panel__source-snippet" }, `"${c.snippet}${c.snippet.length >= 200 ? "…" : ""}"`),
+          ]),
+        );
+      });
+      panel.appendChild(srcList);
+    }
+
+    if (data.prerequisite_title) {
+      panel.appendChild(
+        el("div", { class: "xai-panel__row" }, [el("strong", {}, "Prerequisite: "), data.prerequisite_title]),
+      );
+    }
+  }
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openPanel();
+  });
+}
